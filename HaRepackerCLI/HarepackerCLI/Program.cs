@@ -47,7 +47,6 @@ namespace HarepackerCLI
             {
                 if (args.Length < 4)
                 {
-                    Console.WriteLine(args.Length);
                     Console.WriteLine("Usage: HarepackerCLI.exe convert <map|quest|npc|reactor|mob> <data-directory> <game-version> [options]");
                     Environment.Exit(1);
                 }
