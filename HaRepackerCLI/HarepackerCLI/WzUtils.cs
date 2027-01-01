@@ -1,4 +1,7 @@
-﻿using MapleLib.WzLib;
+﻿using MapleLib;
+using MapleLib.WzLib;
+using MapleLib.WzLib.Serializer;
+using System.Runtime.CompilerServices;
 
 namespace HarepackerCLI
 {
@@ -61,6 +64,7 @@ namespace HarepackerCLI
             ItemMonsterBook = 238,
 
             Pet = 500,
+            Cash = 501,
             SetupEventItem = 399,
             EtcMetal = 401,
             EtcMineral = 402,
@@ -77,10 +81,9 @@ namespace HarepackerCLI
         }
         public static byte GetInventory(int itemid) => (byte)(itemid / 1000000);
         public static ItemTypes GetItemType(int itemid) => (ItemTypes)(itemid / 10000);
-        public static WzObject GetItem(WzFile characterWz, WzFile itemWz, int itemID)
+        public static string GetItemPath(int itemID, bool includeID = true)
         {
             string path = "";
-            WzObject obj;
             switch (GetInventory(itemID))
             {
                 case 1:
@@ -142,28 +145,111 @@ namespace HarepackerCLI
                         default:
                             break;
                     }
-                    return characterWz[path][$"{itemID.ToString().PadLeft(8, '0')}.img"];
+                    if (includeID) path += $"/{itemID.ToString().PadLeft(8, '0')}.img";
+                    break;
                 case 2:
-                    path = $"Consume/{itemID.ToString().Substring(0, 3).PadLeft(4, '0')}.img/{itemID.ToString().PadLeft(8, '0')}";
+                    path = $"Consume/{itemID.ToString().Substring(0, 3).PadLeft(4, '0')}.img";
+                    if (includeID) path += $"/{itemID.ToString().PadLeft(8, '0')}";
                     break;
                 case 3:
-                    path = $"Install/{itemID.ToString().Substring(0, 3).PadLeft(4, '0')}.img/{itemID.ToString().PadLeft(8, '0')}";
+                    path = $"Install/{itemID.ToString().Substring(0, 3).PadLeft(4, '0')}.img";
+                    if (includeID) path += $"/{itemID.ToString().PadLeft(8, '0')}";
                     break;
                 case 4:
-                    path = $"Etc/{itemID.ToString().Substring(0, 3).PadLeft(4, '0')}.img/{itemID.ToString().PadLeft(8, '0')}";
+                    path = $"Etc/{itemID.ToString().Substring(0, 3).PadLeft(4, '0')}.img";
+                    if (includeID) path += $"/{itemID.ToString().PadLeft(8, '0')}";
                     break;
                 case 5:
-                    path = $"Pet/{itemID}.img";
+                    path = $"Pet";
+                    if (includeID) path += $"/{itemID}.img";
                     break;
                 default:
                     break;
             }
-            obj = itemWz;
-            foreach (var item in path.Split("/"))
+            return path;
+        }
+        public static string GetItemStringDir(int itemID)
+        {
+            string path = "";
+            switch (GetItemType(itemID))
             {
-                obj = obj[item];
+                case ItemTypes.ArmorHelm:
+                    path = "Eqp/Cap";
+                    break;
+                case ItemTypes.AccessoryFace:
+                case ItemTypes.AccessoryEye:
+                case ItemTypes.AccessoryEarring:
+                    path = "Eqp/Accessory";
+                    break;
+                case ItemTypes.ArmorTop:
+                    path = "Eqp/Coat";
+                    break;
+                case ItemTypes.ArmorOverall:
+                    path = "Eqp/Longcoat";
+                    break;
+                case ItemTypes.ArmorBottom:
+                    path = "Eqp/Pants";
+                    break;
+                case ItemTypes.ArmorShoe:
+                    path = "Eqp/Shoes";
+                    break;
+                case ItemTypes.ArmorGlove:
+                    path = "Eqp/Glove";
+                    break;
+                case ItemTypes.ArmorShield:
+                    path = "Eqp/Shield";
+                    break;
+                case ItemTypes.ArmorCape:
+                    path = "Eqp/Cape";
+                    break;
+                case ItemTypes.ArmorRing:
+                    path = "Eqp/Ring";
+                    break;
+                case ItemTypes.Weapon1hSword:
+                case ItemTypes.Weapon1hAxe:
+                case ItemTypes.Weapon1hMace:
+                case ItemTypes.WeaponDagger:
+                case ItemTypes.WeaponWand:
+                case ItemTypes.WeaponStaff:
+                case ItemTypes.Weapon2hSword:
+                case ItemTypes.Weapon2hAxe:
+                case ItemTypes.Weapon2hMace:
+                case ItemTypes.WeaponSpear:
+                case ItemTypes.WeaponPolearm:
+                case ItemTypes.WeaponBow:
+                case ItemTypes.WeaponCrossbow:
+                case ItemTypes.WeaponClaw:
+                case ItemTypes.WeaponSkillFX:
+                case ItemTypes.WeaponCash:
+                    path = "Eqp/Weapon";
+                    break;
+                case ItemTypes.PetEquip:
+                    path = "Eqp/PetEquip";
+                    break;
+                case ItemTypes.Pet:
+                    path = "Pet";
+                    break;
+                default:
+                    switch (GetInventory(itemID))
+                    {
+                        case 2:
+                            path = "Con";
+                            break;
+                        case 3:
+                            path = "Ins";
+                            break;
+                        case 4:
+                            path = "Etc";
+                            break;
+                        case 5:
+                            path = "Cash";
+                            break;
+                        default:
+                            break;
+                    }
+                    break;
             }
-            return obj;
+            return path;
         }
         public static void ParseWzFile(WzFile wzFile)
         {
@@ -173,6 +259,77 @@ namespace HarepackerCLI
                 Console.WriteLine("Wz file parse error \"" + parseStatus.GetErrorDescription() + "\" at " + wzFile.FilePath);
                 Environment.Exit(1);
             }
+        }
+    }
+    public static class WzExtensions
+    {
+        public static WzObject GetNodeFromPath(this WzFileManager fm, string baseName, string path)
+        {
+            if (fm.IsPreBBDataWzFormat)
+            {
+                var wzf = fm.WzFileList.FirstOrDefault(i => i.Name == "Data.wz");
+                if (wzf == null) return null;
+                if (path.Contains(".img"))
+                {
+                    // Load img from file tree rather than from Data.wz
+                    var des = new WzImgDeserializer(true);
+                    string dataDir = Path.GetDirectoryName(wzf.FilePath) + "/" + baseName;
+                    var imgPath = Path.Join((dataDir + "/" + path.Substring(0, path.IndexOf(".img") + 4)).Split('/'));
+                    if (!File.Exists(imgPath)) return null;
+                    var img = des.WzImageFromIMGFile(imgPath, wzf.WzIv, Path.GetFileName(imgPath), out bool spi);
+                    if (!spi) return null;
+                    if (!path.EndsWith(".img"))
+                    {
+                        string restPath = path.Substring(path.IndexOf(".img") + 5);
+                        return img.GetNodeFromPath(restPath);
+                    }
+                    else return img;
+                }
+                else
+                {
+                    // Load directories and stuff from Data.wz
+                    return wzf.GetNodeFromPath(path);
+                }
+            }
+            else
+            {
+                var wzf = fm.WzFileList.FirstOrDefault(i => i.Name == baseName + ".wz");
+                if (wzf == null) return null;
+                return wzf.GetNodeFromPath(path);
+            }
+        }
+        public static WzObject GetNodeFromPath(this WzObject obj, string path)
+        {
+            foreach (var subpath in path.Split("/"))
+            {
+                if (obj == null) return null;
+                obj = obj[subpath];
+            }
+            return obj;
+        }
+
+        public static WzObject GetItem(this WzFileManager fm, int itemID)
+        {
+            byte inv = WzUtils.GetInventory(itemID);
+            string itemPath = WzUtils.GetItemPath(itemID, true);
+            if (inv == 1)
+                return fm.GetNodeFromPath("Character", itemPath);
+            else
+                return fm.GetNodeFromPath("Item", itemPath);
+        }
+
+        public static string ToFilePath(string path)
+        {
+            return Path.Join(path.Split('/'));
+        }
+
+        public static string Pad4(this int id)
+        {
+            return id.ToString().PadLeft(4, '0');
+        }
+        public static string Pad8(this int id)
+        {
+            return id.ToString().PadLeft(8, '0');
         }
     }
 }

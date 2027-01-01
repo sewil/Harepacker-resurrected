@@ -1,4 +1,5 @@
 ﻿using MapleLib.WzLib;
+using MapleLib.WzLib.WzStructure;
 using System.Text.RegularExpressions;
 
 namespace HarepackerCLI
@@ -21,15 +22,23 @@ namespace HarepackerCLI
         {
             var checkNode = (WzImageProperty)questWz["Check.img"][questID.ToString()];
             var questInfoNode = (WzImageProperty)questWz["QuestInfo.img"][questID.ToString()];
+            QuestID = questID;
             QuestInfo = new WzQuestInfo(this, questInfoNode);
             foreach (var checkStage in checkNode.WzProperties)
             {
-                var actStage = (WzImageProperty)questWz["Act.img"][questID.ToString()][checkStage.Name];
-                var sayStage = (WzImageProperty)questWz["Say.img"][questID.ToString()][checkStage.Name];
-                WzQuestStage stage = new WzQuestStage(questWz, this, checkStage, actStage, sayStage);
-                Stages.Add(stage.Stage, stage);
+                try
+                {
+                    var actStage = (WzImageProperty)questWz["Act.img"][questID.ToString()][checkStage.Name];
+                    var sayStage = (WzImageProperty)questWz["Say.img"][questID.ToString()][checkStage.Name];
+                    WzQuestStage stage = new WzQuestStage(questWz, this, checkStage, actStage, sayStage);
+                    Stages.Add(stage.Stage, stage);
+                }
+                catch (Exception e)
+                {
+                    Console.WriteLine("Failed adding stage " + checkStage.Name + " for quest " + QuestID + ". Exception: " + e.Message);
+                    continue;
+                }
             }
-            QuestID = questID;
         }
     }
     public class WzQuestState
@@ -263,7 +272,9 @@ namespace HarepackerCLI
                         Fame = subNode.GetShort();
                         break;
                     case "nextQuest":
-                        NextQuest = new WzQuest(questWz, subNode.GetShort());
+                        var qid = subNode.GetShort();
+                        if (qid == stage.Quest.QuestID) NextQuest = Stage.Quest;
+                        else NextQuest = new WzQuest(questWz, qid);
                         break;
                     default:
                         break;
@@ -371,12 +382,12 @@ namespace HarepackerCLI
                         Order = subnode.GetInt();
                         break;
                     case "parent":
-                        Parent = subnode.GetString();
+                        Parent = subnode.GetOptionalString();
                         break;
                     default:
                         if (byte.TryParse(subnode.Name, out byte stage))
                         {
-                            Stages[stage] = subnode.GetString();
+                            Stages[stage] = subnode.GetOptionalString();
                         }
                         break;
                 }

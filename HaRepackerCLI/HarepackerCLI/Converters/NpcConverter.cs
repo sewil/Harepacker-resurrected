@@ -48,20 +48,31 @@ namespace HarepackerCLI.Converters
                 string npcImgFilePath = Path.Join(toDataDirectory, "Npc", npcImg.Name);
                 if (File.Exists(npcImgFilePath)) File.Copy(npcImgFilePath, npcImgFilePath + ".bak", true);
                 serializer.SerializeImage(npcImg, npcImgFilePath);
-                Console.WriteLine("Created file " + npcImgFilePath);
+                Console.WriteLine("Exported file " + npcImgFilePath);
 
                 // Convert string
                 var npcString = (WzImageProperty)stringWz["Npc.img"][npcID.ToString()];
                 string toNpcStrImgFilePath = Path.Join(toDataDirectory, "String", "Npc.img");
                 var toNpcStrImg = deserializer.WzImageFromIMGFile(toNpcStrImgFilePath, toDataWz.WzIv, "Npc.img", out bool success);
-                toDataWz.WzDirectory.AddImage(toNpcStrImg);
-                toNpcStrImg.AddProperty(npcString);
+                if (!success)
+                {
+                    Console.WriteLine("Failed parsing file " + toNpcStrImgFilePath + ", string export failed!");
+                }
+                else if (toNpcStrImg.WzProperties.Any(p => p.Name == npcString.Name))
+                {
+                    Console.WriteLine("String img already contains prop with name " + npcString.Name + ", skipping");
+                }
+                else
+                {
+                    toDataWz.WzDirectory.AddImage(toNpcStrImg);
+                    toNpcStrImg.AddProperty(npcString);
 
-                // Export string
-                toNpcStrImg.Changed = true;
-                File.Copy(toNpcStrImgFilePath, toNpcStrImgFilePath + ".bak", true);
-                serializer.SerializeImage(toNpcStrImg, toNpcStrImgFilePath);
-                Console.WriteLine("Updated file " + toNpcStrImgFilePath);
+                    // Export string
+                    toNpcStrImg.Changed = true;
+                    File.Copy(toNpcStrImgFilePath, toNpcStrImgFilePath + ".bak", true);
+                    serializer.SerializeImage(toNpcStrImg, toNpcStrImgFilePath);
+                    Console.WriteLine("Updated file " + toNpcStrImgFilePath);
+                }
             }
         }
     }

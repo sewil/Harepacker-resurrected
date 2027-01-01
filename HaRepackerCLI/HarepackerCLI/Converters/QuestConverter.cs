@@ -14,28 +14,67 @@ namespace HarepackerCLI.Converters
         private readonly WzFile _toDataWz;
         private readonly WzFile _toServerWz;
         private readonly List<WzQuest> _quests;
+        private readonly WzFileManager _fromManager;
+        private readonly WzFileManager _toManager;
         private readonly int _npcID;
         private readonly string _npcName;
         private readonly StringWriter _sw;
         private readonly IndentedTextWriter _iw;
         private readonly IDictionary<int, List<int>> _questItems;
 
-        public QuestConverter(WzFile questWz, WzFile stringWz, WzFile itemWz, WzFile characterWz, WzFile toDataWz, WzFile toServerWz, List<WzQuest> quests, int npcID)
+        public QuestConverter(string fromDataDirectory, string toDataDirectory, string gameVersion, int npcID)
         {
             _sw = new StringWriter();
             _iw = new IndentedTextWriter(_sw, "    ");
-            _stringWz = stringWz;
-            _questWz = questWz;
+            _fromManager = new WzFileManager(fromDataDirectory, false);
+            _fromManager.BuildWzFileList();
+            _toManager = new WzFileManager(toDataDirectory, false);
+            _toManager.BuildWzFileList();
             _npcID = npcID;
+            _stringWz = _fromManager.LoadWzFile("String", WzMapleVersion.CLASSIC, null);
+            _questWz = _fromManager.LoadWzFile("Quest", WzMapleVersion.CLASSIC, null);
             _npcName = _stringWz["Npc.img"][_npcID.ToString()]["name"].GetString();
-            _toDataWz = toDataWz;
-            _toServerWz = toServerWz;
-            _quests = quests;
-            _questItems = new Dictionary<int, List<int>>();
-            foreach (var qi in _quests.SelectMany(i => i.Stages[QuestStage.Start].Act.Items).DistinctBy(i => i.ItemID))
+            _fromManager.LoadWzFile("Character", WzMapleVersion.CLASSIC, null);
+            _fromManager.LoadWzFile("Item", WzMapleVersion.CLASSIC, null);
+            _toDataWz = _toManager.LoadWzFile("Data", WzMapleVersion.CLASSIC, gameVersion);
+            _toServerWz = _toManager.LoadWzFile("Server", WzMapleVersion.CLASSIC, gameVersion);
+
+            _quests = new List<WzQuest>();
+            var checkImg = _questWz.WzDirectory.GetImageByName("Check.img");
+            foreach (WzSubProperty prop in checkImg.WzProperties)
             {
-                var o = WzUtils.GetItem(characterWz, itemWz, qi.ItemID);
-                var isQuest = o["info"]["quest"];
+                if (prop["0"]["npc"]?.GetInt() == npcID || prop["1"]["npc"]?.GetInt() == npcID)
+                {
+                    short questID = short.Parse(prop.Name);
+                    var quest = new WzQuest(_questWz, questID);
+                    _quests.Add(quest);
+                }
+            }
+
+            if (_quests.Count == 0)
+            {
+                Console.WriteLine("No quests found for npc " + npcID + "!");
+                Environment.Exit(0);
+            }
+
+            _questItems = new Dictionary<int, List<int>>();
+            foreach (var qi in _quests.SelectMany(i => i.Stages.SelectMany(s => s.Value.Act.Items)).DistinctBy(i => i.ItemID))
+            {
+                var item = _fromManager.GetItem(qi.ItemID);
+                if (item == null)
+                {
+                    Console.WriteLine("Skipping unknown item " + qi.ItemID + " in quest " + qi.Stage.Quest.QuestID);
+                    continue;
+                }
+                var isQuest = item["info"]["quest"];
+
+                // Check if item exists in Data
+                var toItem = _toManager.GetItem(qi.ItemID);
+                if (toItem == null)
+                {
+                    Console.WriteLine("Missing item " + qi.ItemID + " in Data.wz for quest " + qi.Stage.Quest.QuestID + "!");
+                }
+
                 if (isQuest != null && isQuest.GetInt() == 1)
                 {
                     var key = qi.Stage.Quest.QuestID;
@@ -62,40 +101,8 @@ namespace HarepackerCLI.Converters
                 string scriptDirectory = args[4];
                 string fromDataDirectory = args[5];
                 int npcID = int.Parse(args[6]);
-                WzFile questWz = new WzFile(Path.Join(fromDataDirectory, "Quest.wz"), null, WzMapleVersion.CLASSIC);
-                WzUtils.ParseWzFile(questWz);
-                WzFile stringWz = new WzFile(Path.Join(fromDataDirectory, "String.wz"), null, WzMapleVersion.CLASSIC);
-                WzUtils.ParseWzFile(stringWz);
-                WzFile itemWz = new WzFile(Path.Join(fromDataDirectory, "Item.wz"), null, WzMapleVersion.CLASSIC);
-                WzUtils.ParseWzFile(itemWz);
-                WzFile characterWz = new WzFile(Path.Join(fromDataDirectory, "Character.wz"), null, WzMapleVersion.CLASSIC);
-                WzUtils.ParseWzFile(characterWz);
-                WzFile toDataWz = new WzFile(Path.Join(toDataDirectory, "Data.wz"), gameVersion, WzMapleVersion.CLASSIC);
-                WzUtils.ParseWzFile(toDataWz);
-                WzFile toServerWz = new WzFile(Path.Join(toDataDirectory, "Server.wz"), gameVersion, WzMapleVersion.CLASSIC);
-                WzUtils.ParseWzFile(toServerWz);
 
-                WzFileManager.fileManager = new WzFileManager(fromDataDirectory, false);
-
-                var quests = new List<WzQuest>();
-                var checkImg = questWz.WzDirectory.GetImageByName("Check.img");
-                foreach (WzSubProperty prop in checkImg.WzProperties)
-                {
-                    if (prop["0"]["npc"]?.GetInt() == npcID || prop["1"]["npc"]?.GetInt() == npcID)
-                    {
-                        short questID = short.Parse(prop.Name);
-                        var quest = new WzQuest(questWz, questID);
-                        quests.Add(quest);
-                    }
-                }
-
-                if (quests.Count == 0)
-                {
-                    Console.WriteLine("No quests found for npc " + npcID + "!");
-                    Environment.Exit(0);
-                }
-
-                var con = new QuestConverter(questWz, stringWz, itemWz, characterWz, toDataWz, toServerWz, quests, npcID);
+                var con = new QuestConverter(fromDataDirectory, toDataDirectory, gameVersion, npcID);
                 con.Convert(scriptDirectory);
             }
         }
@@ -157,6 +164,8 @@ namespace HarepackerCLI.Converters
                 Console.ForegroundColor = ConsoleColor.Gray;
                 return;
             }
+
+            bool changed = false;
 
             foreach (var q in _quests)
             {
@@ -242,14 +251,18 @@ namespace HarepackerCLI.Converters
 
                     img.AddProperty(questProp);
                     Console.WriteLine($"Added Etc/QuestInfo.img/{q.ScriptQuestID}");
+                    changed = true;
                 }
             }
 
-            File.Copy(imgFilePath, imgFilePath + ".bak", true);
-            var serializer = new WzImgSerializer();
-            img.Changed = true;
-            serializer.SerializeImage(img, imgFilePath);
-            Console.WriteLine("Updated file " + imgFilePath);
+            if (changed)
+            {
+                File.Copy(imgFilePath, imgFilePath + ".bak", true);
+                var serializer = new WzImgSerializer();
+                img.Changed = true;
+                serializer.SerializeImage(img, imgFilePath);
+                Console.WriteLine("Updated file " + imgFilePath);
+            }
         }
 
         private void UpdateQuestDemand()
@@ -318,6 +331,7 @@ namespace HarepackerCLI.Converters
             _iw.WriteLine("using System;");
             _iw.WriteLine("using System.Collections.Generic;");
             _iw.WriteLine("using System.Linq;");
+            _iw.WriteLine("using WvsBeta.Common;");
             _iw.WriteLine("using WvsBeta.Game;");
             _iw.WriteLineNoTabs("");
             _iw.WriteLine($"// {_npcID} - {_npcName}");
@@ -340,9 +354,10 @@ namespace HarepackerCLI.Converters
             // Create file
             scriptName = Regex.Replace(_npcName, @"[^A-Za-z\d]", "").ToLower();
             string fileName = Path.Join(toScriptDirectory, scriptName + ".cs");
-            if (File.Exists(fileName)) File.Copy(fileName, fileName + ".bak", true);
+            bool exists = File.Exists(fileName);
+            if (exists) File.Copy(fileName, fileName + ".bak", true);
             File.WriteAllText(fileName, script);
-            Console.WriteLine("Created script file " + fileName);
+            Console.WriteLine((exists ? "Updated" : "Created") + " script file " + fileName);
         }
 
         private void Check()
@@ -385,8 +400,8 @@ namespace HarepackerCLI.Converters
                     _iw.Indent++;
                     _iw.WriteLine("return null;");
                     _iw.Indent--;
-                    _iw.WriteLine("}");
                     _iw.Indent--;
+                    _iw.WriteLine("}");
 
                     _iw.WriteLineNoTabs("");
                 }
@@ -409,7 +424,7 @@ namespace HarepackerCLI.Converters
                 if (startCheck.Mesos > 0) _iw.Write(" && Mesos >= " + startCheck.Mesos);
                 if (startCheck.Jobs.Count > 0)
                 {
-                    _iw.Write(" && (" + string.Join(" || ", startCheck.Jobs.Select(j => "Job ==" + j)) + ")");
+                    _iw.Write(" && (" + string.Join(" || ", startCheck.Jobs.Select(j => "Job == " + j)) + ")");
                 }
                 _iw.WriteLine(")");
                 _iw.Indent++;
@@ -771,13 +786,17 @@ namespace HarepackerCLI.Converters
             // Check lost item
             if (endSay.Lost.Count > 0)
             {
-                if (!_questItems.TryGetValue(quest.QuestID, out var qItems))
+                var questItems = new Dictionary<int, QuestItem>();
+                if (_questItems.TryGetValue(quest.QuestID, out var qItems))
+                {
+                    questItems = endCheck.Items.Where(endItem => qItems.Contains(endItem.Key)).ToDictionary();
+                }
+                if (questItems.Count == 0)
                 {
                     Console.WriteLine($"Quest {quest.ScriptQuestID} has \"lost\" prop but no quest items recorded!");
                 }
                 else
                 {
-                    var questItems = endCheck.Items.Where(endItem => qItems.Contains(endItem.Key));
                     _iw.WriteLine("var lostExchange = new List<int>();");
                     foreach (var qi in questItems.Select(i => i.Value))
                     {
@@ -847,8 +866,8 @@ namespace HarepackerCLI.Converters
                 _iw.WriteLine(")");
                 _iw.WriteLine("{");
                 _iw.Indent++;
-                    WriteStop(endSay, "item");
-                    _iw.WriteLine("return;");
+                WriteStop(endSay, "item");
+                _iw.WriteLine("return;");
                 _iw.Indent--;
                 _iw.WriteLine("}");
             }
@@ -986,15 +1005,15 @@ namespace HarepackerCLI.Converters
                     _iw.WriteLine("foreach (var reward in rndRewards)");
                     _iw.WriteLine("{");
                     _iw.Indent++;
-                        _iw.WriteLine("to += reward.Prop;");
-                        _iw.WriteLine("bool win = from <= rand && rand < to;");
-                        _iw.WriteLine("from += reward.Prop;");
-                        _iw.WriteLine("if (win)");
-                        _iw.WriteLine("{");
-                        _iw.Indent++;
-                            _iw.WriteLine("itemExchange.Add((reward.ItemID, reward.Amount));");
-                        _iw.Indent--;
-                        _iw.WriteLine("}");
+                    _iw.WriteLine("to += reward.Prop;");
+                    _iw.WriteLine("bool win = from <= rand && rand < to;");
+                    _iw.WriteLine("from += reward.Prop;");
+                    _iw.WriteLine("if (win)");
+                    _iw.WriteLine("{");
+                    _iw.Indent++;
+                    _iw.WriteLine("itemExchange.Add((reward.ItemID, reward.Amount));");
+                    _iw.Indent--;
+                    _iw.WriteLine("}");
                     _iw.Indent--;
                     _iw.WriteLine("}");
                 }
@@ -1003,8 +1022,8 @@ namespace HarepackerCLI.Converters
                 _iw.WriteLine("))");
                 _iw.WriteLine("{");
                 _iw.Indent++;
-                    Say("Please make sure you have enough space in your inventory!");
-                    _iw.WriteLine("return;");
+                Say("Please make sure you have enough space in your inventory!");
+                _iw.WriteLine("return;");
                 _iw.Indent--;
                 _iw.WriteLine("}");
             }

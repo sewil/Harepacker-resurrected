@@ -47,7 +47,7 @@ namespace HarepackerCLI
             {
                 if (args.Length < 4)
                 {
-                    Console.WriteLine("Usage: HarepackerCLI.exe convert <map|quest|npc|reactor|mob> <data-directory> <game-version> [options]");
+                    Console.WriteLine("Usage: HarepackerCLI.exe convert <map|quest|npc|reactor|mob|item> <data-directory> <game-version> [options]");
                     Environment.Exit(1);
                 }
                 switch (args[1])
@@ -66,6 +66,9 @@ namespace HarepackerCLI
                         break;
                     case "reactor":
                         ReactorConverter.Convert(args);
+                        break;
+                    case "item":
+                        ItemConverter.Convert(args);
                         break;
                     default:
                         Console.WriteLine("Unknown convert option \"" + args[1] + "\". Please use one of: map, quest, npc, reactor, mob.");
